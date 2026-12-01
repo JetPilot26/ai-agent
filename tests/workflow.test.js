@@ -1,6 +1,7 @@
-import test, { beforeEach, afterEach } from "node:test";
+import test, { beforeEach, afterEach, after } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -8,9 +9,40 @@ import { pathToFileURL } from "node:url";
 // A dummy value lets the router module initialize without exposing a real key.
 process.env.OPENAI_API_KEY ??= "test-only-not-a-secret";
 
+const apiRequests = [];
+const mockApi = http.createServer((request, response) => {
+  let body = "";
+  request.setEncoding("utf8");
+  request.on("data", chunk => {
+    body += chunk;
+  });
+  request.on("end", () => {
+    apiRequests.push(JSON.parse(body));
+    response.writeHead(200, { "content-type": "application/json" });
+    response.end(JSON.stringify({
+      id: "test-completion",
+      object: "chat.completion",
+      created: 0,
+      model: "test-model",
+      choices: [{
+        index: 0,
+        message: { role: "assistant", content: `reply-${apiRequests.length}` },
+        finish_reason: "stop"
+      }]
+    }));
+  });
+});
+
+await new Promise(resolve => mockApi.listen(0, "127.0.0.1", resolve));
+process.env.OPENAI_BASE_URL = `http://127.0.0.1:${mockApi.address().port}/v1`;
+
 const previousCwd = process.cwd();
 const routerUrl = pathToFileURL(path.resolve(previousCwd, "src/agent/router.js"));
 const { routeInput } = await import(routerUrl.href);
+
+after(() => new Promise((resolve, reject) => {
+  mockApi.close(error => error ? reject(error) : resolve());
+}));
 
 let tempDir;
 
@@ -83,4 +115,34 @@ test("requires a specific target before forgetting memories", async () => {
 
   assert.equal(deleted.response, "Forgot 1 matching memory item(s).");
   assert.deepEqual(stored, []);
+});
+
+test("forwards recent conversation turns and drops older turns", async () => {
+  const startIndex = apiRequests.length;
+
+  await routeInput("First fact: Hunter likes Fortnite.");
+  await routeInput("What game did I mention?");
+  const secondRequest = apiRequests[startIndex + 1];
+
+  assert.deepEqual(secondRequest.messages.slice(-3), [
+    { role: "user", content: "First fact: Hunter likes Fortnite." },
+    { role: "assistant", content: `reply-${startIndex + 1}` },
+    { role: "user", content: "What game did I mention?" }
+  ]);
+
+  await routeInput("Turn three.");
+  await routeInput("Turn four.");
+  await routeInput("Turn five.");
+  await routeInput("Turn six.");
+  await routeInput("Turn seven.");
+
+  const seventhRequest = apiRequests[startIndex + 6];
+  const priorMessages = seventhRequest.messages.slice(1, -1);
+  assert.equal(priorMessages.length, 10);
+  assert.equal(priorMessages[0].content, "What game did I mention?");
+  assert.equal(priorMessages.at(-1).content, `reply-${startIndex + 6}`);
+  assert.equal(
+    priorMessages.some(message => message.content === "First fact: Hunter likes Fortnite."),
+    false
+  );
 });
