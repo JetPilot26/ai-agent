@@ -153,3 +153,19 @@ v1.0
 Author
 Ron
 Built as a personal AI assistant project and learning platform for AI, software development, and future passive-income opportunities.
+
+## Automated Tests
+
+The offline regression suite covers CLI input handling and memory save, lookup, update, and deletion behavior. Tests use temporary storage and a dummy API key; they do not call OpenAI or read the repository's `data/` directory.
+
+Build and run the test container:
+
+```sh
+docker build -f Dockerfile.test -t ai-agent-tests .
+docker run --rm --network=none --read-only \
+  --tmpfs /tmp:rw,nosuid,nodev,noexec,size=16m \
+  --cap-drop=ALL --security-opt=no-new-privileges \
+  ai-agent-tests
+```
+
+The test image installs locked dependencies with lifecycle scripts disabled, runs as the unprivileged `node` user, and excludes `.env` files and `data/` from the build context.
