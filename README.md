@@ -10,7 +10,7 @@ AI Agent is a command-line AI assistant designed to be expandable over time. The
     • Modular architecture for future expansion
 The long-term goal is to create a flexible AI assistant platform that can grow into a web application and eventually support additional AI skills and services.
 
-Current Features (v0.4)
+Current Features (v0.5)
 OpenAI Integration
     • Uses the OpenAI API
     • Configurable model selection via environment variables
@@ -24,6 +24,18 @@ remember my favorite guitar is my PRS
 remember my wife's name is Gail
 Stored memories are written to:
 data/memory.json
+
+Memory Categories (v0.5)
+Each memory is assigned to one of five categories: general, personal, preferences, projects, or notes. Memories saved without an explicit category default to general, and older memories without a category are treated as general.
+
+Examples:
+remember in personal: my wife's name is Gail
+from memory in personal: wife's name
+list memories in personal
+update in preferences: favorite amp to Spark 2
+forget in preferences: favorite amp
+
+Category names are case-insensitive. Existing unscoped recall, update, and forget commands continue to search across all categories.
 Memory Retrieval
 Examples:
 do you remember favorite guitar
@@ -99,6 +111,27 @@ exit
 or
 Ctrl+C
 
+## Daily Health Tip Email
+
+Configure these entries in the local `.env` file (never commit or share the app password):
+
+```env
+SMTP_EMAIL=ka3life04@gmail.com
+SMTP_APP_PASSWORD=your-gmail-app-password
+DAILY_EMAIL_TO=ka4life04@yahoo.com
+```
+
+Send one email manually with `npm run daily:email`. This generates a fresh health tip using the OpenAI API, fetches AI news from the previous 24 hours, and fetches stock news for configured tickers (ADM, AMCR, ARCC, CLX, ET, GIS, HRL, MO, O, PCF, PFE, SCL, SDIV, UPS, VZ) from the previous 24 hours. The email is sent through Gmail SMTP over STARTTLS with a styled HTML layout and a plain-text alternative.
+
+The email contains three clearly separated sections:
+- **Health Tip** — a short, practical daily health tip
+- **AI News** — up to 6 stories published in the previous 24 hours, each with title, summary, source, timestamp, and link
+- **Stock News** — one story per ticker from the previous 24 hours (max 3 lines each), with title, summary, source, timestamp, and link
+
+Configure Windows Task Scheduler to run `npm run daily:email` daily at 8:00 AM and select **Run whether user is logged on or not**. Windows requires its account password when saving that task; enter it only in Task Scheduler.
+
+Security note: `.env` is gitignored; keep its filesystem permissions limited to your Windows account. The Gmail app password is a secret and must never be logged or committed.
+
 Security Features
 Implemented
     • API key stored in .env
@@ -108,9 +141,9 @@ Implemented
     • Corruption protection for memory.json
     • Memory file auto-creation
     • Safe update and delete operations
+    • Category validation and legacy-memory defaults
     • OpenAI timeout handling
 Planned
-    • Memory categories
     • SQLite database support
     • User authentication
     • Web interface
@@ -135,10 +168,11 @@ v0.4
     • Context-aware AI responses
     • Improved routing logic
     • Enhanced memory interaction
+v0.5
+    • Memory categories with backward-compatible general defaults
 
 Future Roadmap
 v0.5
-    • Memory categories
     • Favorites
     • Notes
     • Projects
@@ -156,7 +190,7 @@ Built as a personal AI assistant project and learning platform for AI, software 
 
 ## Automated Tests
 
-The offline regression suite covers CLI input handling and memory save, lookup, update, and deletion behavior. Tests use temporary storage and a dummy API key; they do not call OpenAI or read the repository's `data/` directory.
+The offline regression suite covers CLI input handling, categorized memory save, lookup, listing, update, and deletion, legacy records, and conversation history. Tests use temporary storage, a dummy API key, and a local API stub; they do not call OpenAI or read the repository's `data/` directory.
 
 Build and run the test container:
 

@@ -4,6 +4,30 @@ import path from "path";
 const MEMORY_DIR = "./data";
 const MEMORY_FILE = path.join(MEMORY_DIR, "memory.json");
 
+export const MEMORY_CATEGORIES = Object.freeze([
+  "general",
+  "personal",
+  "preferences",
+  "projects",
+  "notes"
+]);
+
+export function normalizeMemoryCategory(category) {
+  if (typeof category !== "string") {
+    throw new Error("Memory category must be a string.");
+  }
+
+  const normalizedCategory = category.trim().toLowerCase();
+
+  if (!MEMORY_CATEGORIES.includes(normalizedCategory)) {
+    throw new Error(
+      `Unknown memory category. Choose one of: ${MEMORY_CATEGORIES.join(", ")}.`
+    );
+  }
+
+  return normalizedCategory;
+}
+
 function ensureMemoryFile() {
   if (!fs.existsSync(MEMORY_DIR)) {
     fs.mkdirSync(MEMORY_DIR, { recursive: true });
@@ -25,7 +49,16 @@ export function loadMemories() {
       return [];
     }
 
-    return memories;
+    return memories.map(memory => {
+      if (!memory || typeof memory !== "object" || Array.isArray(memory)) {
+        return memory;
+      }
+
+      return {
+        ...memory,
+        category: memory.category ?? "general"
+      };
+    });
   } catch (error) {
     console.error("Memory file is corrupted:", error.message);
     return [];
@@ -41,10 +74,12 @@ function writeMemories(memories) {
   );
 }
 
-export function saveMemory(text) {
+export function saveMemory(text, category = "general") {
   if (typeof text !== "string" || text.trim() === "") {
     throw new Error("Memory text must be a non-empty string.");
   }
+
+  const normalizedCategory = normalizeMemoryCategory(category);
 
   const now = new Date().toISOString();
   const memories = loadMemories();
@@ -52,6 +87,7 @@ export function saveMemory(text) {
   memories.push({
     id: crypto.randomUUID(),
     text: text.trim(),
+    category: normalizedCategory,
     createdAt: now,
     updatedAt: now
   });
@@ -59,36 +95,50 @@ export function saveMemory(text) {
   writeMemories(memories);
 }
 
-export function getMemories() {
-  return loadMemories();
+export function getMemories(category) {
+  const memories = loadMemories();
+
+  if (category === undefined || category === null) {
+    return memories;
+  }
+
+  const normalizedCategory = normalizeMemoryCategory(category);
+  return memories.filter(memory => memory?.category === normalizedCategory);
 }
 
-export function searchMemories(query) {
+export function searchMemories(query, category) {
   if (typeof query !== "string" || query.trim() === "") {
     return [];
   }
 
   const searchText = query.toLowerCase();
-  const memories = loadMemories();
+  const memories = getMemories(category);
 
   return memories.filter(memory =>
+    memory &&
     typeof memory.text === "string" &&
     memory.text.toLowerCase().includes(searchText)
   );
 }
 
-export function deleteMemories(query) {
+export function deleteMemories(query, category) {
   if (typeof query !== "string" || query.trim() === "") {
     return 0;
   }
 
+  const normalizedCategory =
+    category === undefined || category === null
+      ? null
+      : normalizeMemoryCategory(category);
   const searchText = query.toLowerCase();
   const memories = loadMemories();
 
   const remainingMemories = memories.filter(memory =>
     !(
+      memory &&
       typeof memory.text === "string" &&
-      memory.text.toLowerCase().includes(searchText)
+      memory.text.toLowerCase().includes(searchText) &&
+      (!normalizedCategory || memory.category === normalizedCategory)
     )
   );
 
@@ -97,7 +147,7 @@ export function deleteMemories(query) {
   return memories.length - remainingMemories.length;
 }
 
-export function updateMemory(query, newText) {
+export function updateMemory(query, newText, category) {
   if (typeof query !== "string" || query.trim() === "") {
     return 0;
   }
@@ -106,6 +156,10 @@ export function updateMemory(query, newText) {
     throw new Error("New memory text must be a non-empty string.");
   }
 
+  const normalizedCategory =
+    category === undefined || category === null
+      ? null
+      : normalizeMemoryCategory(category);
   const searchText = query.toLowerCase();
   const now = new Date().toISOString();
   const memories = loadMemories();
@@ -114,8 +168,10 @@ export function updateMemory(query, newText) {
 
   const updatedMemories = memories.map(memory => {
     if (
+      memory &&
       typeof memory.text === "string" &&
-      memory.text.toLowerCase().includes(searchText)
+      memory.text.toLowerCase().includes(searchText) &&
+      (!normalizedCategory || memory.category === normalizedCategory)
     ) {
       updatedCount++;
 

@@ -3,7 +3,8 @@ import {
   saveMemory,
   getMemories,
   deleteMemories,
-  updateMemory
+  updateMemory,
+  normalizeMemoryCategory
 } from "../memory/memory.js";
 
 const conversationHistory = [];
@@ -58,6 +59,47 @@ function cleanInput(input) {
   return input.trim();
 }
 
+function parseCategoryPrefix(value) {
+  const content = value.trim();
+
+  if (!/^in(?:\s|$)/i.test(content)) {
+    return { category: undefined, content };
+  }
+
+  const match = content.match(/^in\s+([^:]+):\s*([\s\S]*)$/i);
+
+  if (!match) {
+    return { category: undefined, content };
+  }
+
+  try {
+    return {
+      category: normalizeMemoryCategory(match[1]),
+      content: match[2].trim()
+    };
+  } catch (error) {
+    return { error: error.message };
+  }
+}
+
+function parseListCategory(input) {
+  const match = input.match(/^list memories(?:\s+in\s+(.+))?$/i);
+
+  if (!match) {
+    return { error: "Use format: list memories [in <category>]." };
+  }
+
+  if (!match[1]) {
+    return { category: undefined };
+  }
+
+  try {
+    return { category: normalizeMemoryCategory(match[1]) };
+  } catch (error) {
+    return { error: error.message };
+  }
+}
+
 export async function routeInput(input) {
   const userInput = cleanInput(input);
 
@@ -77,10 +119,42 @@ export async function routeInput(input) {
     };
   }
 
+  if (lowerInput.startsWith("list memories")) {
+    const parsedList = parseListCategory(userInput);
+
+    if (parsedList.error) {
+      return { shouldExit: false, response: parsedList.error };
+    }
+
+    const memories = getMemories(parsedList.category).filter(
+      memory => memory && typeof memory.text === "string"
+    );
+
+    if (memories.length === 0) {
+      const scope = parsedList.category ? ` in ${parsedList.category}` : "";
+      return { shouldExit: false, response: `No memories found${scope}.` };
+    }
+
+    const lines = memories.map(memory => {
+      const label = parsedList.category ? "" : `[${memory.category}] `;
+      return `- ${label}${memory.text}`;
+    });
+    const heading = parsedList.category
+      ? `Memories in ${parsedList.category}:`
+      : "Memories:";
+
+    return { shouldExit: false, response: `${heading}\n${lines.join("\n")}` };
+  }
+
   if (lowerInput.startsWith("remember ")) {
     const memoryText = userInput.substring("remember".length).trim();
+    const parsedMemory = parseCategoryPrefix(memoryText);
 
-    if (!memoryText) {
+    if (parsedMemory.error) {
+      return { shouldExit: false, response: parsedMemory.error };
+    }
+
+    if (!parsedMemory.content) {
       return {
         shouldExit: false,
         response:
@@ -89,7 +163,7 @@ export async function routeInput(input) {
     }
 
     try {
-      saveMemory(memoryText);
+      saveMemory(parsedMemory.content, parsedMemory.category);
 
       return {
         shouldExit: false,
@@ -104,7 +178,14 @@ export async function routeInput(input) {
   }
 
   if (lowerInput.startsWith("forget ")) {
-    const query = userInput.substring("forget".length).trim();
+    const forgetText = userInput.substring("forget".length).trim();
+    const parsedForget = parseCategoryPrefix(forgetText);
+
+    if (parsedForget.error) {
+      return { shouldExit: false, response: parsedForget.error };
+    }
+
+    const query = parsedForget.content;
 
     if (isUnsafeQuery(query)) {
       return {
@@ -115,7 +196,7 @@ export async function routeInput(input) {
     }
 
     try {
-      const deletedCount = deleteMemories(query);
+      const deletedCount = deleteMemories(query, parsedForget.category);
 
       if (deletedCount === 0) {
         return {
@@ -138,8 +219,15 @@ export async function routeInput(input) {
 
   if (lowerInput.startsWith("update ")) {
     const updateText = userInput.substring("update".length).trim();
+    const parsedUpdate = parseCategoryPrefix(updateText);
 
-    if (!updateText) {
+    if (parsedUpdate.error) {
+      return { shouldExit: false, response: parsedUpdate.error };
+    }
+
+    const updateContent = parsedUpdate.content;
+
+    if (!updateContent) {
       return {
         shouldExit: false,
         response:
@@ -147,14 +235,14 @@ export async function routeInput(input) {
       };
     }
 
-    if (!updateText.includes(" to ")) {
+    if (!updateContent.includes(" to ")) {
       return {
         shouldExit: false,
         response: "Use format: update my favorite amp to the Spark 2"
       };
     }
 
-    const parts = updateText.split(" to ");
+    const parts = updateContent.split(" to ");
 
     if (parts.length < 2) {
       return {
@@ -176,7 +264,8 @@ export async function routeInput(input) {
     try {
       const updatedCount = updateMemory(
         query,
-        `my ${query} is ${newValue}`
+        `my ${query} is ${newValue}`,
+        parsedUpdate.category
       );
 
       if (updatedCount === 0) {
@@ -199,18 +288,27 @@ export async function routeInput(input) {
   }
 
   
-    if (
-  lowerInput.includes("do you remember") ||
-  lowerInput.includes("from memory")
-) {
-    const words = lowerInput
+  if (
+    lowerInput.includes("do you remember") ||
+    lowerInput.includes("from memory")
+  ) {
+    const lookupInput = lowerInput
       .replace("what is my", "")
       .replace("what's my", "")
       .replace("what do i", "")
       .replace("what did i", "")
       .replace("do you remember", "")
+      .replace("from memory", "")
       .replace("?", "")
-      .trim()
+      .trim();
+    const parsedLookup = parseCategoryPrefix(lookupInput);
+
+    if (parsedLookup.error) {
+      return { shouldExit: false, response: parsedLookup.error };
+    }
+
+    const words = parsedLookup.content
+      .toLowerCase()
       .split(" ")
       .filter(
         word =>
@@ -235,9 +333,10 @@ export async function routeInput(input) {
     }
 
     try {
-      const memories = getMemories();
+      const memories = getMemories(parsedLookup.category);
 
       const results = memories.filter(memory =>
+        memory &&
         typeof memory.text === "string" &&
         words.some(word =>
           memory.text.toLowerCase().includes(word)
